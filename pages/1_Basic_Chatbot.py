@@ -8,30 +8,23 @@ Basic Chatbot with LangGraph
 
 import streamlit as st
 from langchain_openai import ChatOpenAI
-from utils.styles import apply_base_css
 from utils.formatting import render_assistant_text
+from utils.ui import friendly_error, page_header, render_prompt_chips, require_keys, sidebar_section, take_pending_prompt
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from typing import Annotated
 from typing_extensions import TypedDict
 
+MODULE = "basic"
 
 # =============================================================================
-# PAGE SETUP
+# HEADER + KEY CHECK
 # =============================================================================
 
-st.set_page_config(
-    page_title="Basic Chatbot",
-    page_icon=None,
-    layout="centered"
-)
-
-apply_base_css()
-
-st.markdown('<div class="page-title">Basic AI Chat</div>', unsafe_allow_html=True)
-st.markdown('<div class="page-caption">A friendly AI assistant that chats with you.</div>', unsafe_allow_html=True)
-st.markdown('<hr class="divider">', unsafe_allow_html=True)
+page_header(MODULE)
+require_keys(MODULE)
+openai_key = st.session_state.openai_key
 
 
 # =============================================================================
@@ -49,41 +42,15 @@ if "chatbot" not in st.session_state:
 
 
 # =============================================================================
-# CHECK API KEY FROM HOME PAGE
-# =============================================================================
-
-openai_key = st.session_state.get("openai_key", "")
-
-if not openai_key:
-    st.markdown("""
-    <div class="warn-banner">
-        No API key found. Please go back to the Home page and save your OpenAI API key first.
-    </div>
-    """, unsafe_allow_html=True)
-    if st.button("Go to Home"):
-        st.switch_page("Home.py")
-    st.stop()
-else:
-    st.markdown("""
-    <div class="info-banner">OpenAI key loaded from Home — ready to chat.</div>
-    """, unsafe_allow_html=True)
-
-
-# =============================================================================
 # SIDEBAR
 # =============================================================================
 
-with st.sidebar:
-    st.markdown("**Basic AI Chat**")
-    st.caption("Simple LLM conversation with no tools or retrieval.")
-    st.divider()
-    if st.button("Clear chat"):
+with sidebar_section("This chat"):
+    if st.button("New chat", icon=":material/add_comment:", width="stretch"):
         st.session_state.messages = []
         st.session_state.chatbot = None
         st.session_state.llm = None
         st.rerun()
-    if st.button("Home"):
-        st.switch_page("Home.py")
 
 
 # =============================================================================
@@ -123,16 +90,14 @@ if st.session_state.llm and not st.session_state.chatbot:
 
 
 # =============================================================================
-# GREETING
+# CHAT HISTORY / EMPTY STATE
 # =============================================================================
 
-if not st.session_state.messages:
-    greeting = "Hi! My name is Assistant. What can I do for you today?"
-    st.session_state.messages.append({"role": "assistant", "content": greeting})
+pending = take_pending_prompt(MODULE)
 
-# =============================================================================
-# CHAT HISTORY
-# =============================================================================
+if not st.session_state.messages and not pending:
+    render_prompt_chips(MODULE, MODULE, "What would you like to talk about?",
+                        "Pick a suggestion or type your own message below.")
 
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
@@ -146,7 +111,7 @@ for message in st.session_state.messages:
 # USER INPUT
 # =============================================================================
 
-user_input = st.chat_input("Type your message...")
+user_input = st.chat_input("Message the chatbot") or pending
 
 if user_input:
     st.session_state.messages.append({"role": "user", "content": user_input})
@@ -154,7 +119,7 @@ if user_input:
         st.write(user_input)
 
     with st.chat_message("assistant"):
-        with st.spinner("Thinking..."):
+        with st.spinner("Thinking…"):
             messages = []
             for msg in st.session_state.messages:
                 if msg["role"] == "user":
@@ -162,7 +127,12 @@ if user_input:
                 else:
                     messages.append(AIMessage(content=msg["content"]))
 
-            result = st.session_state.chatbot.invoke({"messages": messages})
+            try:
+                result = st.session_state.chatbot.invoke({"messages": messages})
+            except Exception as e:
+                st.session_state.messages.pop()  # let the user resend after fixing the problem
+                friendly_error("The model didn't respond. Check that your OpenAI key is valid, then try again.", e)
+                st.stop()
             response = result["messages"][-1].content
 
             render_assistant_text(response)

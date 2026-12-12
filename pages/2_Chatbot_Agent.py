@@ -1,5 +1,5 @@
 """
-Chatbot Agent - AI agent with live web search via Tavily.
+Search agent - AI agent with live web search via Tavily.
 """
 
 # =============================================================================
@@ -9,28 +9,22 @@ Chatbot Agent - AI agent with live web search via Tavily.
 import streamlit as st
 import os
 
-from utils.styles import apply_base_css
 from utils.formatting import render_assistant_text as _render_assistant_text
+from utils.ui import friendly_error, page_header, render_prompt_chips, require_keys, sidebar_section, take_pending_prompt
 from langchain_openai import ChatOpenAI
 from langchain_tavily import TavilySearch
 from langchain.agents import create_agent
 
+MODULE = "search"
 
 # =============================================================================
-# PAGE SETUP
+# HEADER + KEY CHECK
 # =============================================================================
 
-st.set_page_config(
-    page_title="Chatbot Agent",
-    page_icon=None,
-    layout="centered"
-)
-
-apply_base_css()
-
-st.markdown('<div class="page-title">Search-Enabled Chat</div>', unsafe_allow_html=True)
-st.markdown('<div class="page-caption">AI agent with live web search capabilities via Tavily.</div>', unsafe_allow_html=True)
-st.markdown('<hr class="divider">', unsafe_allow_html=True)
+page_header(MODULE)
+require_keys(MODULE)
+openai_key = st.session_state.openai_key
+tavily_key = st.session_state.tavily_key
 
 
 # =============================================================================
@@ -45,48 +39,14 @@ if "agent_messages" not in st.session_state:
 
 
 # =============================================================================
-# CHECK API KEYS FROM HOME PAGE
-# =============================================================================
-
-openai_key = st.session_state.get("openai_key", "")
-tavily_key = st.session_state.get("tavily_key", "")
-
-missing = []
-if not openai_key:
-    missing.append("OpenAI")
-if not tavily_key:
-    missing.append("Tavily")
-
-if missing:
-    st.markdown(f"""
-    <div class="warn-banner">
-        Missing API keys: <strong>{", ".join(missing)}</strong>.
-        Please go back to the Home page and save your keys first.
-    </div>
-    """, unsafe_allow_html=True)
-    if st.button("Go to Home"):
-        st.switch_page("Home.py")
-    st.stop()
-else:
-    st.markdown("""
-    <div class="info-banner">OpenAI and Tavily keys loaded — ready to search and chat.</div>
-    """, unsafe_allow_html=True)
-
-
-# =============================================================================
 # SIDEBAR
 # =============================================================================
 
-with st.sidebar:
-    st.markdown("**Search-Enabled Chat**")
-    st.caption("AI agent with live web search via Tavily.")
-    st.divider()
-    if st.button("Clear chat"):
+with sidebar_section("This chat"):
+    if st.button("New chat", icon=":material/add_comment:", width="stretch"):
         st.session_state.agent_messages = []
         st.session_state.agent = None
         st.rerun()
-    if st.button("Home"):
-        st.switch_page("Home.py")
 
 
 # =============================================================================
@@ -112,16 +72,14 @@ if not st.session_state.agent:
 
 
 # =============================================================================
-# GREETING
+# CHAT HISTORY / EMPTY STATE
 # =============================================================================
 
-if not st.session_state.agent_messages:
-    greeting = "Hi! My name is Assistant. I can search the web for up-to-date information. What would you like to know today?"
-    st.session_state.agent_messages.append({"role": "assistant", "content": greeting})
+pending = take_pending_prompt(MODULE)
 
-# =============================================================================
-# CHAT HISTORY
-# =============================================================================
+if not st.session_state.agent_messages and not pending:
+    render_prompt_chips(MODULE, MODULE, "Ask about anything happening now",
+                        "This agent searches the web, so it can answer questions about recent events.")
 
 for message in st.session_state.agent_messages:
     with st.chat_message(message["role"]):
@@ -135,7 +93,7 @@ for message in st.session_state.agent_messages:
 # USER INPUT
 # =============================================================================
 
-user_input = st.chat_input("Ask me anything...")
+user_input = st.chat_input("Ask anything, including today's news") or pending
 
 if user_input:
     st.session_state.agent_messages.append({"role": "user", "content": user_input})
@@ -144,10 +102,15 @@ if user_input:
         st.write(user_input)
 
     with st.chat_message("assistant"):
-        with st.spinner("Searching and thinking..."):
-            response = st.session_state.agent.invoke({
-                "messages": st.session_state.agent_messages
-            })
+        with st.spinner("Searching the web and reading results…"):
+            try:
+                response = st.session_state.agent.invoke({
+                    "messages": st.session_state.agent_messages
+                })
+            except Exception as e:
+                st.session_state.agent_messages.pop()  # let the user resend after fixing the problem
+                friendly_error("The search agent couldn't finish. Check your OpenAI and Tavily keys, then try again.", e)
+                st.stop()
             response_text = response["messages"][-1].content
             _render_assistant_text(response_text)
             st.session_state.agent_messages.append({

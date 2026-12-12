@@ -9,10 +9,12 @@ MCP Agent - AI agent with Model Context Protocol server integration.
 import streamlit as st
 import asyncio
 import os
+from urllib.parse import urlparse
+
 import nest_asyncio
 
-from utils.styles import apply_base_css
 from utils.formatting import render_assistant_text
+from utils.ui import friendly_error, page_header, pill, render_prompt_chips, require_keys, sidebar_section, take_pending_prompt
 
 nest_asyncio.apply()
 
@@ -20,120 +22,113 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain.agents import create_agent
 from langchain_openai import ChatOpenAI
 
+MODULE = "mcp"
+GUIDE_URL = ("https://academy.datasciencedojo.com/courses/take/final-project-build-a-multi-agent-llm-application/"
+             "texts/74490959-zapier-mcp-setup-guide")
 
 # =============================================================================
-# PAGE SETUP
+# HEADER + KEY CHECK
 # =============================================================================
 
-st.set_page_config(
-    page_title="MCP Agent",
-    page_icon=None,
-    layout="centered"
-)
-
-apply_base_css()
-
-st.markdown('<div class="page-title">MCP Chatbot</div>', unsafe_allow_html=True)
-st.markdown('<div class="page-caption">AI agent connected to external tools via the Model Context Protocol.</div>', unsafe_allow_html=True)
-st.markdown('<hr class="divider">', unsafe_allow_html=True)
+page_header(MODULE)
+require_keys(MODULE)
+openai_key = st.session_state.openai_key
 
 
 # =============================================================================
 # SESSION STATE
 # =============================================================================
 
-if "mcp_server_url" not in st.session_state:
+for _k, _v in {
+    "mcp_server_url": "",
+    "mcp_api_key": "",
+    "mcp_agent": None,
+    "mcp_messages": [],
+    "mcp_last_url": "",     # what the user typed, kept if connecting fails
+    "mcp_error": None,      # (message, detail) from the last failed connection
+}.items():
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
+
+
+def disconnect():
     st.session_state.mcp_server_url = ""
-
-if "mcp_api_key" not in st.session_state:
     st.session_state.mcp_api_key = ""
-
-if "mcp_agent" not in st.session_state:
     st.session_state.mcp_agent = None
-
-if "mcp_messages" not in st.session_state:
     st.session_state.mcp_messages = []
 
 
 # =============================================================================
-# CHECK OPENAI KEY FROM HOME PAGE
+# CONNECT CARD (shown until a server is connected)
 # =============================================================================
 
-openai_key = st.session_state.get("openai_key", "")
-
-if not openai_key:
-    st.markdown("""
-    <div class="warn-banner">
-        No OpenAI API key found. Please go back to the Home page and save your key first.
-    </div>
-    """, unsafe_allow_html=True)
-    if st.button("Go to Home"):
-        st.switch_page("Home.py")
-    st.stop()
-
-
-# =============================================================================
-# MCP SERVER CONFIGURATION
-# =============================================================================
-
-# MCP server URL is specific to this page — ask for it here if not set
 if not st.session_state.mcp_server_url:
-    st.markdown("""
-    <div class="info-banner">
-        Enter your MCP server URL to connect. Use an API key for servers that
-        require Authorization headers (e.g. Zapier MCP).
-    </div>
-    """, unsafe_allow_html=True)
+    if st.session_state.mcp_error:
+        msg, detail = st.session_state.mcp_error
+        friendly_error(msg)
+        with st.expander("Technical details"):
+            st.code(detail, language="text")
 
-    st.markdown('[Follow this Zapier MCP guide to get your MCP Server URL and API key](https://academy.datasciencedojo.com/courses/take/final-project-build-a-multi-agent-llm-application/texts/74490959-zapier-mcp-setup-guide)', unsafe_allow_html=True)
-    server_url = st.text_input("Server URL", placeholder="https://your-mcp-server.com")
-    mcp_api_key = st.text_input("Token", type="password")
+    with st.container(border=True):
+        st.markdown("#### Connect an MCP server")
+        st.markdown(
+            "Paste the URL of a server that speaks the Model Context Protocol. Add a token if the "
+            f"server needs an Authorization header, as Zapier MCP does. [Set up Zapier MCP]({GUIDE_URL})"
+        )
+        with st.form("mcp_connect", border=False):
+            # A stable key (not value=) so the field keeps what the user types across reruns;
+            # the last attempted URL is restored through session state after a failed connection.
+            if "mcp_url_input" not in st.session_state:
+                st.session_state.mcp_url_input = st.session_state.mcp_last_url
+            server_url = st.text_input("Server URL", key="mcp_url_input",
+                                       placeholder="https://mcp.zapier.com/api/mcp/s/…")
+            mcp_api_key = st.text_input("Token (optional)", type="password")
+            url_error = st.empty()
+            connect = st.form_submit_button("Connect", type="primary", icon=":material/link:")
 
-    if st.button("Connect to MCP Server"):
-        if server_url and (server_url.startswith("http://") or server_url.startswith("https://")):
-            st.session_state.mcp_server_url = server_url
-            st.session_state.mcp_api_key = mcp_api_key
-            st.rerun()
-        else:
-            st.error("Please enter a valid URL starting with http:// or https://")
+        if connect:
+            server_url = server_url.strip()
+            st.session_state.mcp_last_url = server_url
+            if server_url.startswith(("http://", "https://")):
+                st.session_state.mcp_server_url = server_url
+                st.session_state.mcp_api_key = mcp_api_key
+                st.session_state.mcp_error = None
+                st.rerun()
+            else:
+                url_error.markdown('<div class="field-error">Enter a URL that starts with http:// or https://.</div>',
+                                   unsafe_allow_html=True)
     st.stop()
-else:
-    st.markdown(f"""
-    <div class="info-banner">
-        OpenAI key loaded · MCP server connected: <strong>{st.session_state.mcp_server_url[:50]}...</strong>
-    </div>
-    """, unsafe_allow_html=True)
 
 
 # =============================================================================
 # SIDEBAR
 # =============================================================================
 
-with st.sidebar:
-    st.markdown("**MCP Chatbot**")
-    st.caption("Connected to an external MCP tool server.")
-    st.divider()
-    if st.session_state.mcp_server_url:
-        st.caption(f"Server: `{st.session_state.mcp_server_url[:30]}...`")
-    if st.button("Clear chat"):
+with sidebar_section("This chat"):
+    if st.button("New chat", icon=":material/add_comment:", width="stretch"):
         st.session_state.mcp_messages = []
         st.rerun()
-    if st.button("Change MCP Server"):
-        st.session_state.mcp_server_url = ""
-        st.session_state.mcp_api_key = ""
-        st.session_state.mcp_agent = None
-        st.session_state.mcp_messages = []
+    if st.button("Disconnect server", icon=":material/link_off:", width="stretch", key="danger_mcp_disconnect"):
+        disconnect()
         st.rerun()
-    if st.button("Home"):
-        st.switch_page("Home.py")
 
 
 # =============================================================================
 # INITIALIZE MCP AGENT
 # =============================================================================
 
+def _fail(message: str, exc: BaseException):
+    if isinstance(exc, BaseExceptionGroup):
+        detail = "\n".join(f"{type(e).__name__}: {e}" for e in exc.exceptions)
+    else:
+        detail = f"{type(exc).__name__}: {exc}"
+    st.session_state.mcp_error = (message, detail)
+    disconnect()
+    st.rerun()
+
+
 if not st.session_state.mcp_agent:
-    with st.spinner("Initializing MCP agent..."):
+    with st.spinner("Connecting to the MCP server and loading its tools…"):
         os.environ["OPENAI_API_KEY"] = openai_key
 
         async def init_agent():
@@ -148,34 +143,43 @@ if not st.session_state.mcp_agent:
             client = MultiServerMCPClient({"server": server_cfg})
             tools = await client.get_tools()
             llm = ChatOpenAI(model="gpt-4o", temperature=0)
-            return create_agent(llm, tools=tools)
+            return create_agent(llm, tools=tools), [t.name for t in tools]
 
         try:
-            st.session_state.mcp_agent = asyncio.get_event_loop().run_until_complete(init_agent())
-        except ExceptionGroup as eg:
-            for exc in eg.exceptions:
-                st.error(f"MCP sub-error: {type(exc).__name__}: {exc}")
-            st.session_state.mcp_server_url = ""
-            st.session_state.mcp_agent = None
-            st.stop()
-        except Exception as e:
-            st.error(f"Failed to initialize MCP agent: {type(e).__name__}: {e}")
-            st.session_state.mcp_server_url = ""
-            st.session_state.mcp_agent = None
-            st.stop()
+            agent, tool_names = asyncio.get_event_loop().run_until_complete(init_agent())
+            st.session_state.mcp_agent = agent
+            st.session_state.mcp_tools = tool_names
+        except BaseException as e:  # ExceptionGroup from the MCP client, or a plain error
+            if isinstance(e, (KeyboardInterrupt, SystemExit)):
+                raise
+            _fail("Couldn't connect to the MCP server. Check the URL and token, then try again.", e)
 
 
 # =============================================================================
-# GREETING
+# CONNECTION STATUS
 # =============================================================================
 
-if not st.session_state.mcp_messages:
-    greeting = "Hi! My name is Assistant. I'm connected to an MCP server and ready to use external tools. What can I help you with today?"
-    st.session_state.mcp_messages.append({"role": "assistant", "content": greeting})
+host = urlparse(st.session_state.mcp_server_url).netloc or st.session_state.mcp_server_url
+tools = st.session_state.get("mcp_tools", [])
+st.markdown(
+    pill(f"Connected to {host}", "ok", "link") + " "
+    + pill(f"{len(tools)} tool{'s' if len(tools) != 1 else ''} available", "info", "build"),
+    unsafe_allow_html=True,
+)
+if tools:
+    with st.expander("See available tools", icon=":material/build:"):
+        st.markdown("\n".join(f"- `{t}`" for t in tools))
+
 
 # =============================================================================
-# CHAT HISTORY
+# CHAT HISTORY / EMPTY STATE
 # =============================================================================
+
+pending = take_pending_prompt(MODULE)
+
+if not st.session_state.mcp_messages and not pending:
+    render_prompt_chips(MODULE, MODULE, "Put the server's tools to work",
+                        "Ask what it can do, or describe a task for its tools.")
 
 for message in st.session_state.mcp_messages:
     with st.chat_message(message["role"]):
@@ -189,7 +193,7 @@ for message in st.session_state.mcp_messages:
 # USER INPUT
 # =============================================================================
 
-user_input = st.chat_input("Ask me anything...")
+user_input = st.chat_input("Ask the agent to use its tools") or pending
 
 if user_input:
     st.session_state.mcp_messages.append({"role": "user", "content": user_input})
@@ -198,7 +202,7 @@ if user_input:
         st.write(user_input)
 
     with st.chat_message("assistant"):
-        with st.spinner("Processing with MCP tools..."):
+        with st.spinner("Working with the MCP tools…"):
             async def run_agent():
                 return await st.session_state.mcp_agent.ainvoke({
                     "messages": st.session_state.mcp_messages
@@ -213,9 +217,5 @@ if user_input:
                     "content": response_text
                 })
             except Exception as e:
-                error_msg = f"Error: {str(e)}"
-                st.error(error_msg)
-                st.session_state.mcp_messages.append({
-                    "role": "assistant",
-                    "content": error_msg
-                })
+                st.session_state.mcp_messages.pop()
+                friendly_error("The agent couldn't finish that request. Try again, or reconnect the server.", e)

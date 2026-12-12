@@ -40,8 +40,12 @@ from langchain_core.tools import tool
 from deepagents import create_deep_agent
 from deepagents.backends import FilesystemBackend
 
-from utils.styles import apply_deep_agent_css
 from utils.formatting import render_assistant_text
+from utils.ui import (MODULES, friendly_error, page_header, pill, render_prompt_chips,
+                      require_keys, sidebar_section, take_pending_prompt)
+
+MODULE = "deep"
+SAMPLE_CSV = os.path.join("datasets", "sample_sales_data.csv")
 
 
 def _dbg(*parts):
@@ -64,13 +68,11 @@ def _dbg(*parts):
 # PAGE SETUP
 # =============================================================================
 
-st.set_page_config(page_title="Deep Agent Skill Architecture", page_icon="🤖", layout="centered",
-                   initial_sidebar_state="expanded")
+# Wider than the other pages so the chat and the side panel fit side by side.
+st.set_page_config(layout="wide")
 
-apply_deep_agent_css()
-
-st.markdown('<div class="da-title">Deep Agent Skill Architecture</div>', unsafe_allow_html=True)
-st.markdown('<div class="da-sub">Plans its work, operates over a file workspace, and loads Skills on demand.</div>', unsafe_allow_html=True)
+page_header(MODULE)
+require_keys(MODULE)
 
 
 # =============================================================================
@@ -96,14 +98,7 @@ for _k, _v in _DEFAULTS.items():
 # OPENAI KEY
 # =============================================================================
 
-openai_key = st.session_state.get("openai_key", "")
-if not openai_key:
-    st.markdown(
-        '<div class="warn-banner">No OpenAI API key found. Go back to the Home page and save your key first.</div>',
-        unsafe_allow_html=True)
-    if st.button("Go to Home"):
-        st.switch_page("Home.py")
-    st.stop()
+openai_key = st.session_state.openai_key
 
 
 # =============================================================================
@@ -498,13 +493,14 @@ if st.session_state.da_agent is None or st.session_state.get("da_skills_sig") !=
             st.session_state.da_agent = build_agent()
             st.session_state.da_skills_sig = _skills_sig
         except Exception as e:
-            st.error(f"Failed to initialize the deep agent: {type(e).__name__}: {e}")
+            friendly_error("The deep agent couldn't start. Check your OpenAI key, then reload the page.", e)
             st.stop()
 
 _n_skills = len(_skill_details())
 st.markdown(
-    f'<span class="da-status"><span class="da-dot"></span>Ready · planning · file workspace · '
-    f'{_n_skills} skill{"s" if _n_skills != 1 else ""}</span>',
+    pill("Plans its steps", "info", "checklist") + " "
+    + pill("File workspace", "info", "folder_open") + " "
+    + pill(f"{_n_skills} skill{'s' if _n_skills != 1 else ''} loaded", "info", "menu_book"),
     unsafe_allow_html=True)
 
 
@@ -512,25 +508,21 @@ st.markdown(
 # SIDEBAR (controls)
 # =============================================================================
 
-with st.sidebar:
-    st.markdown("**Deep Agent Skill Architecture**")
-    st.caption("Plans, works over files, loads skills on demand.")
-    st.divider()
-    if st.button("Clear chat", use_container_width=True):
+with sidebar_section("This chat"):
+    if st.button("New chat", icon=":material/add_comment:", width="stretch"):
         st.session_state.da_messages = []
         st.session_state.da_todos = []
         st.session_state.da_last_trace = []
         st.session_state.da_last_skill_reads = []
         st.rerun()
-    if st.button("Clear workspace", use_container_width=True):
+    if st.button("Clear workspace", icon=":material/delete_sweep:", width="stretch",
+                 key="danger_da_clear", help="Deletes every file in the workspace and starts a new chat."):
         shutil.rmtree(WORKSPACE, ignore_errors=True)
         for k in ("da_messages", "da_todos", "da_last_trace", "da_last_skill_reads",
                   "da_seen_files", "da_uploaded"):
             st.session_state[k] = []
         st.session_state.da_agent = None
         st.rerun()
-    if st.button("Home", use_container_width=True):
-        st.switch_page("Home.py")
 
 
 # =============================================================================
@@ -589,9 +581,9 @@ def _events_from_messages(messages):
                     nm, ar = tc.get("name", "tool"), tc.get("args", {})
                 else:
                     nm, ar = getattr(tc, "name", "tool"), getattr(tc, "args", {})
-                out.append(("🔧", _tool_event(nm, ar)))
+                out.append((":material/build:", _tool_event(nm, ar)))
         elif getattr(m, "type", "") == "tool":
-            out.append(("✓", f"{getattr(m, 'name', 'tool')} finished"))
+            out.append((":material/check:", f"{getattr(m, 'name', 'tool')} finished"))
     return out
 
 
@@ -614,19 +606,15 @@ def _norm_msg(m):
 
 
 st.session_state.da_messages = [_norm_msg(m) for m in st.session_state.da_messages]
-if not st.session_state.da_messages:
-    st.session_state.da_messages.append({
-        "role": "assistant",
-        "content": ("Hi! I'm a deep agent. Upload a file or tell me what to build — I'll plan it, "
-                    "use the right skill, and drop any files I create into the panel on the right."),
-    })
 
 
 # =============================================================================
 # SIDE PANEL (Files w/ preview, Plan, Skills)
 # =============================================================================
 
-_ICON = {".xlsx": "📊", ".csv": "📈", ".pdf": "📕", ".docx": "📄", ".txt": "📝"}
+_ICON = {".xlsx": ":material/table_chart:", ".csv": ":material/table_view:",
+         ".pdf": ":material/picture_as_pdf:", ".docx": ":material/description:",
+         ".txt": ":material/article:"}
 _MIME = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -640,10 +628,10 @@ def _render_preview(path: str):
         if ext == ".xlsx":
             for nm, df in _read_excel(path, sheet_name=None).items():
                 st.caption(f"Sheet: {nm} — {df.shape[0]}×{df.shape[1]}")
-                st.dataframe(df.head(50), use_container_width=True, height=200)
+                st.dataframe(df.head(50), width="stretch", height=200)
         elif ext == ".csv":
             df = pd.read_csv(path)
-            st.dataframe(df.head(50), use_container_width=True, height=200)
+            st.dataframe(df.head(50), width="stretch", height=200)
         elif ext == ".docx":
             txt = "\n".join(p.text for p in Document(path).paragraphs)
             st.text((txt[:3000] + "…") if len(txt) > 3000 else (txt or "(empty)"))
@@ -666,19 +654,19 @@ def _render_one_file(n, seen):
     is_new = n not in seen
     size = os.path.getsize(path)
     size_str = f"{size / 1024:.1f} KB" if size < 1_048_576 else f"{size / 1_048_576:.1f} MB"
-    label = f"{_ICON.get(ext, '📎')}  {n}" + ("   🟢 new" if is_new else "")
-    with st.expander(label, expanded=is_new):
+    label = n + ("  :green[· new]" if is_new else "")
+    with st.expander(label, expanded=is_new, icon=_ICON.get(ext, ":material/attach_file:")):
         st.markdown(f'<span class="file-meta">{size_str}</span>', unsafe_allow_html=True)
         _render_preview(path)
         with open(path, "rb") as fh:
             data = fh.read()
         c_dl, c_rm = st.columns(2)
         with c_dl:
-            st.download_button("⬇  Download", data, file_name=n,
+            st.download_button("Download", data, file_name=n, icon=":material/download:",
                                mime=_MIME.get(ext, "application/octet-stream"),
-                               key=f"dl_{n}_{len(data)}", use_container_width=True)
+                               key=f"dl_{n}_{len(data)}", width="stretch")
         with c_rm:
-            if st.button("🗑  Remove", key=f"rm_{n}", use_container_width=True):
+            if st.button("Remove", key=f"danger_rm_{n}", icon=":material/delete:", width="stretch"):
                 try:
                     os.remove(path)
                 except OSError:
@@ -703,13 +691,13 @@ def _render_files():
         t_gen, t_up = st.tabs([f"Agent-generated ({len(generated)})", f"Your uploads ({len(uploaded)})"])
         with t_gen:
             if not generated:
-                st.markdown('<div class="empty">Nothing generated yet — ask the agent to build something.</div>',
+                st.markdown('<div class="empty">Nothing yet. Files the agent creates show up here.</div>',
                             unsafe_allow_html=True)
             for n in generated:
                 _render_one_file(n, seen)
         with t_up:
             if not uploaded:
-                st.markdown('<div class="empty">No uploaded files — use the uploader above.</div>',
+                st.markdown('<div class="empty">No uploads yet. Add files above.</div>',
                             unsafe_allow_html=True)
             for n in uploaded:
                 _render_one_file(n, seen)
@@ -722,7 +710,7 @@ def _render_plan():
         st.markdown(f'<div class="panel-label">Plan <span>{len(todos)}</span></div>',
                     unsafe_allow_html=True)
         if not todos:
-            st.markdown('<div class="empty">No active plan. The agent adds steps for multi-step tasks.</div>',
+            st.markdown('<div class="empty">The agent writes its plan here when it starts a task.</div>',
                         unsafe_allow_html=True)
             return
         cls = {"completed": "d-done", "in_progress": "d-prog", "pending": "d-todo"}
@@ -742,7 +730,7 @@ def _render_skills():
         st.markdown('<div class="panel-label">Skills <span>click to view</span></div>',
                     unsafe_allow_html=True)
         for name, desc, body in _skill_details():
-            with st.popover(f"📘  {name}", use_container_width=True):
+            with st.popover(name, icon=":material/menu_book:", width="stretch"):
                 st.markdown(f"#### {name}")
                 if desc:
                     st.caption(desc)
@@ -755,7 +743,7 @@ def _render_debug():
     if not trace:
         return
     verdict = ("Skills used: " + ", ".join(reads)) if reads else "No skill matched last run"
-    with st.expander(f"🔍 Last run activity — {verdict}", expanded=False):
+    with st.expander(f"Last run activity · {verdict}", expanded=False, icon=":material/manage_search:"):
         lines = [f"{'→ call  ' if k == 'call' else '← result'} {n}: {d}" for k, n, d in trace]
         st.code("\n".join(lines) or "(no tool activity)", language="text")
 
@@ -782,18 +770,32 @@ with col_panel:
                     out.write(f.getvalue())
             up.add(os.path.basename(dest))
         st.session_state.da_uploaded = list(up)
+    if os.path.isfile(SAMPLE_CSV) and os.path.basename(SAMPLE_CSV) not in _workspace_files():
+        if st.button("Add sample sales data", icon=":material/table_view:", width="stretch",
+                     help="Copies sample_sales_data.csv into the workspace."):
+            shutil.copy(SAMPLE_CSV, _ws_path(os.path.basename(SAMPLE_CSV)))
+            st.session_state.da_uploaded = list(set(st.session_state.get("da_uploaded", []))
+                                                | {os.path.basename(SAMPLE_CSV)})
+            st.rerun()
     _render_files()
     _render_plan()
     _render_skills()
     _render_debug()
 
+pending = take_pending_prompt(MODULE)
+
 with col_chat:
+    if not st.session_state.da_messages and not pending:
+        render_prompt_chips(MODULE, MODULE, "What should the agent build?",
+                            "It plans the steps, picks the right skill, and puts any files it creates "
+                            "in the panel on the right.")
     for message in st.session_state.da_messages:
         if not message["content"]:
             continue
         with st.chat_message(message["role"]):
             if message.get("steps"):
-                with st.expander(f"🔧 Steps it took ({len(message['steps'])})", expanded=False):
+                with st.expander(f"Steps it took ({len(message['steps'])})", expanded=False,
+                                 icon=":material/build:"):
                     for s in message["steps"]:
                         st.markdown(f"- {s}")
             if message["role"] == "assistant":
@@ -806,7 +808,7 @@ with col_chat:
 # USER INPUT  (docks to the bottom)
 # =============================================================================
 
-user_input = st.chat_input("Ask the deep agent to build or analyze something...")
+user_input = st.chat_input("Ask the agent to build or analyze something") or pending
 
 if user_input:
     st.session_state.da_messages.append({"role": "user", "content": user_input})
@@ -833,8 +835,8 @@ if user_input:
                     agent_msgs[-1] = {**agent_msgs[-1], "content": prefix + agent_msgs[-1]["content"]}
 
                 for sk in matched:
-                    status.write(f"📖 Loaded skill: {sk}")
-                    steps_log.append(f"📖 Loaded skill: {sk}")
+                    status.write(f":material/menu_book: Loaded skill: {sk}")
+                    steps_log.append(f":material/menu_book: Loaded skill: {sk}")
                 _dbg("=== new turn === user:", user_input, "| files:", files, "| skills:", matched)
 
                 for chunk in st.session_state.da_agent.stream(
@@ -882,9 +884,10 @@ if user_input:
                 st.session_state.da_messages.append(
                     {"role": "assistant", "content": response_text, "steps": steps_log})
             except Exception as e:
-                status.update(label="Error", state="error")
+                status.update(label="Something went wrong", state="error")
                 _dbg("ERROR:", repr(e))
-                st.error(f"Error: {type(e).__name__}: {e}")
                 st.session_state.da_messages.append(
-                    {"role": "assistant", "content": f"Error: {type(e).__name__}: {e}"})
+                    {"role": "assistant",
+                     "content": f"I couldn't finish that. Check your OpenAI key and try again.\n\n"
+                                f"Details: {type(e).__name__}: {e}"})
     st.rerun()
