@@ -1,0 +1,21 @@
+Region,Product,Quarter,Units Sold,Unit Price,Revenue,Sales Rep
+North,Widget A,Q1,120,25.00,3000.00,J. Alvarez
+North,Widget B,Q1,85,40.00,3400.00,J. Alvarez
+North,Widget A,Q2,140,25.00,3500.00,J. Alvarez
+North,Widget B,Q2,,40.00,,J. Alvarez
+South,Widget A,Q1,90,25.00,2250.00,M. Chen
+South,Widget B,Q1,60,40.00,2400.00,M. Chen
+South,Widget A,Q2,105,25.00,2625.00,M. Chen
+South,Widget B,Q2,70,40.00,2800.00,M. Chen
+East,Widget A,Q1,75,25.00,1875.00,
+East,Widget B,Q1,50,40.00,2000.00,R. Osei
+East,Widget A,Q2,80,25.00,2000.00,R. Osei
+East,Widget B,Q2,55,40.00,2200.00,R. Osei
+West,Widget A,Q1,110,25.00,2750.00,S. Kapoor
+West,Widget B,Q1,,40.00,3200.00,S. Kapoor
+West,Widget A,Q2,130,25.00,3250.00,S. Kapoor
+West,Widget B,Q2,95,40.00,3800.00,S. Kapoor
+North,Widget C,Q1,40,60.00,2400.00,J. Alvarez
+South,Widget C,Q1,35,60.00,2100.00,M. Chen
+East,Widget C,Q1,20,60.00,1200.00,R. Osei
+West,Widget C,Q1,45,60.00,2700.00,S. Kapoor
