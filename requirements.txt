@@ -16,7 +16,8 @@ matplotlib==3.10.9
 deepagents==0.6.8
 
 # UI Framework
-streamlit>=1.28.0
+# 1.68+ for st.navigation, horizontal containers, width= and theme fonts
+streamlit>=1.68.0
 
 # Core Dependencies
 tiktoken

@@ -211,15 +211,14 @@ def render_sidebar_keys() -> None:
             ok = key_is_set(key_id)
             dot = PALETTE["green"]["main"] if ok else PALETTE["yellow"]["main"]
             state = "Connected" if ok else "Not set"
-            c1, c2 = st.columns([3, 1.4], vertical_alignment="center")
-            with c1:
+            # A horizontal container, not columns: columns stack on phone-width screens.
+            with st.container(horizontal=True, vertical_alignment="center", gap="small"):
                 st.markdown(
                     f'<div class="key-row"><span class="key-dot" style="background:{dot}"></span>'
                     f'{meta["label"]} <span class="key-state">· {state}</span></div>',
-                    unsafe_allow_html=True,
+                    unsafe_allow_html=True, width="stretch",
                 )
-            with c2:
-                if st.button("Edit" if ok else "Add", key=f"sbkey_{key_id}", type="tertiary"):
+                if st.button("Edit" if ok else "Add", key=f"sbkey_{key_id}", type="tertiary", width="content"):
                     keys_dialog(key_id)
 
     if st.session_state.pop("_keys_saved", False):
@@ -253,13 +252,14 @@ def require_keys(module_id: str) -> None:
     if not missing:
         return
     names = " and ".join(KEYS[k]["label"] for k in missing)
+    noun = "keys" if len(missing) > 1 else "key"
     with st.container(border=True):
-        st.markdown(f"#### Add your {names} key to start")
+        st.markdown(f"#### Add your {names} {noun} to start")
         st.markdown(
             f"{MODULES[module_id]['title']} needs {'these keys' if len(missing) > 1 else 'this key'} "
             "to call the model. You only add it once; every module can use it after that."
         )
-        if st.button(f"Add {names} key", type="primary", icon=":material/key:", key="gate_add_key"):
+        if st.button(f"Add {names} {noun}", type="primary", icon=":material/key:", key="gate_add_key"):
             keys_dialog(missing[0])
     st.stop()
 

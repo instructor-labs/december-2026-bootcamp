@@ -118,7 +118,7 @@ with sidebar_section("This chat"):
 # =============================================================================
 
 def _fail(message: str, exc: BaseException):
-    if isinstance(exc, BaseExceptionGroup):
+    if hasattr(exc, "exceptions"):  # ExceptionGroup (avoids needing Python 3.11+)
         detail = "\n".join(f"{type(e).__name__}: {e}" for e in exc.exceptions)
     else:
         detail = f"{type(exc).__name__}: {exc}"
